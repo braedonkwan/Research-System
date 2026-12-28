@@ -209,7 +209,7 @@ class ResearchTests(unittest.TestCase):
     def test_crossref_filters_and_cleans(self):
         items = [
             {"title": ["Glacier sliding"], "DOI": "10.1/a(b)", "issued": {"date-parts": [[2020]]},
-             "container-title": ["Ice &amp;amp; Snow"], "abstract": "<jats:p>Glacier sliding, p &amp;lt; 0.05.</jats:p>"},
+             "container-title": ["Ice &amp;amp; Snow"], "abstract": "<jats:title>Abstract</jats:title><jats:p>Glacier sliding, p &amp;lt; 0.05.</jats:p>"},
             {"title": ["RETRACTED: Glacier sliding"], "DOI": "10.1/b", "abstract": "Glacier sliding"},
             {"title": ["Bread"], "DOI": "10.1/c", "abstract": "Yeast."},
         ]

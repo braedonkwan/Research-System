@@ -90,7 +90,7 @@ def search_crossref(query):
     results = []
     for item in found["message"]["items"]:
         title = plain((item.get("title") or [""])[0])
-        text = plain(item.get("abstract", ""))
+        text = re.sub(r"^(?:Abstract|ABSTRACT)\b[\s.:]*", "", plain(item.get("abstract", "")))
         # Crossref matches loosely, so require most of the query to appear.
         overlap = wanted & set(terms(title + " " + text))
         if not title or re.match(r"\W*(retract|withdrawn)", title, re.I) or len(overlap) * 3 < len(wanted) * 2:

@@ -11,7 +11,9 @@ Crossref, which need no account or key.
 4. After the last round the model writes a standalone guide from the discussion.
 5. Every citation in the guide is checked. The model must quote the source text that
    supports the statement, and the program confirms that the quote is really there.
-   Citations that fail are removed and listed under "Claims to check".
+   Any figures in the statement must appear there too. A statement with a wrong or
+   missing citation is tried against the best match among the other retrieved
+   passages. Citations that still fail are removed and listed under "Claims to check".
 
 ## Setup on the inference machine
 
@@ -30,7 +32,20 @@ To use an existing model instead, set its exact tag in PowerShell before launch.
 $env:RESEARCH_MODEL = "your-installed-model:tag"
 ```
 
-## Run
+## Run in the browser
+
+```powershell
+python app.py
+```
+
+This opens a local app where you can start research, follow the discussion live, stop
+and continue runs, and read finished guides. Click a citation number to see the
+passage behind it, with the supporting quote highlighted. Ask a follow-up question
+below a guide to add a round on it. One run is active at a time. Use `--port` to change
+the port from 8765. The app accepts connections only from the same computer, so to use
+Ollama on another machine set `RESEARCH_OLLAMA_URL` as described below.
+
+## Run in the terminal
 
 ```powershell
 python main.py
@@ -48,10 +63,13 @@ Progress is saved after every turn, so a cancelled or failed run can continue.
 ```powershell
 python main.py --resume
 python main.py --resume output/runs/black-holes_2026-12-21_143000.json --rounds 15
+python main.py --resume output/runs/black-holes_2026-12-21_143000.json --ask "Can they evaporate?"
 ```
 
 The first command continues the latest unfinished run. The second names a run and
-raises its round count, which also extends a finished run and writes a new guide.
+raises its round count, which also extends a finished run and writes a new guide. The
+third adds a round on your own question. The terminal and the browser app share the
+same saved runs. Do not continue one run in both at the same time.
 
 The program creates `output/` beside the script and prints the completed file's
 path, for example `output/black-holes_2026-12-21_143000.md`. Existing guides are
@@ -70,8 +88,8 @@ and Crossref. Use `--offline` to keep everything on the Ollama server. An offlin
 guide has no citations and says so. If a search service cannot be reached, the run
 prints a warning and continues without it.
 
-A run uses three model calls per round, one final synthesis call and at least one
-checking call per cited source. Long discussions require extra calls to compress
+A run uses three model calls per round, one final synthesis call and usually one or
+two checking calls per source. Long discussions require extra calls to compress
 older material. A conservative
 UTF-8 byte estimate reserves space for generation and may trigger compression
 early. The full transcript is kept for final synthesis. Compression
@@ -83,6 +101,9 @@ still judges whether that passage supports the statement, and the source itself 
 wrong. Statements without a number were not verified. Only English Wikipedia and
 journal abstracts are searched, not full papers or the wider web. Check important
 claims independently.
+
+The figure check is strict. A correct statement that rounds or converts a number is
+left unconfirmed.
 
 ## Offline tests
 

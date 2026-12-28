@@ -156,11 +156,11 @@ function showEvidence(run, citation, button) {
   document.querySelectorAll(".cite").forEach((node) => node.setAttribute("aria-pressed", String(node === button)));
   const source = run.sources.find((item) => item.id === citation.source);
   $("evidence").replaceChildren(
+    el("button", { type: "button", textContent: "Close", onclick: closeEvidence }),
     el("h2", { textContent: source.title }),
     el("div", { className: "quiet", textContent: source.kind }),
     highlighted(citation.passage, citation.quote),
     link(source.url, "Open source"),
-    el("div", {}, el("button", { type: "button", textContent: "Close", onclick: closeEvidence })),
   );
   $("evidence").scrollTop = 0;
   $("evidence").hidden = false;
@@ -228,7 +228,8 @@ function stage(run) {
 }
 
 function summary(run) {
-  const parts = [plural(Math.floor(run.transcript.length / 2), "round"), plural(run.sources.length, "source")];
+  const rounds = Math.floor(run.transcript.length / 2);
+  const parts = [active(run) ? `${rounds} of ${plural(run.rounds, "round")} finished` : plural(rounds, "round"), plural(run.sources.length, "source")];
   if (run.guide && run.check.statements && !run.offline) parts.push(`${run.check.confirmed} of ${run.check.statements} statements confirmed`);
   return parts.join(", ");
 }
@@ -267,7 +268,8 @@ function render() {
   if (run.status === "running") bar.append(action("Stop", "", async () => { await api(`runs/${encodeURIComponent(run.id)}/stop`, {}); await refresh(); }));
   if (!busy && !run.guide) bar.append(action("Continue", "primary", proceed({})));
   if (run.body) bar.append(action("Download Markdown", "", async () => download(run)));
-  const status = busy ? stage(run) : run.status === "failed" ? run.error : run.status === "paused" ? "Paused. Everything so far is saved." : "";
+  // The discussion shows its own live status after the latest turn.
+  const status = busy ? (state.tab === "discussion" ? "" : stage(run)) : run.status === "failed" ? run.error : run.status === "paused" ? "Paused. Everything so far is saved." : "";
 
   const views = { guide: guideView, discussion: discussionView, sources: sourcesView };
   const names = { guide: "Guide", discussion: "Discussion", sources: "Sources" };
