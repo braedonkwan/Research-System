@@ -46,6 +46,7 @@ def condense(topic, text, budget):
 
 
 def summarize(topic, transcript):
+    """Return the guide body, without a title and with its citations unchecked."""
     header = f"Topic: {topic}\nSource material:\n"
     budget = available(prompts.SUMMARY, config.SUMMARY_TOKENS) - size(header)
     source = condense(topic, "\n\n".join(transcript), budget)
@@ -55,4 +56,4 @@ def summarize(topic, transcript):
         body = body.partition("\n")[2].strip()
     if not body:
         raise ResearchError("The model supplied no summary body.")
-    return f"# {topic}\n\n{body}\n"
+    return body

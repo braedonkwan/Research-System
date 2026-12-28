@@ -1,42 +1,90 @@
 """Run one turn per role per round with a shared model and bounded memory."""
 import config
 import prompts
-from model_client import ResearchError, available, chat, size
+import sources
+from model_client import ResearchError, available, chat, chat_json, size
 from summarizer import condense
 
 AGENTS = (("Researcher", prompts.RESEARCHER), ("Critical Analyst", prompts.ANALYST))
+FOCUS_SCHEMA = {
+    "type": "object",
+    "properties": {"question": {"type": "string"}, "query": {"type": "string"}},
+    "required": ["question", "query"],
+}
 
 
-def discuss(topic, rounds):
-    transcript = []
-    recent = []
-    memory = ""
-    for number in range(1, rounds + 1):
-        for name, role in AGENTS:
-            print(f"[Round {number}/{rounds}] {name}", flush=True)
-            system = role + "\n" + prompts.DISCUSSION
-            header = f"Topic: {topic}\nRound {number} of {rounds}\nEarlier notes and recent discussion:\n"
-            budget = available(system, config.TURN_TOKENS) - size(header)
-            if budget < 2048:
-                raise ResearchError("Too little discussion space. Shorten the topic or increase CONTEXT.")
-            history = "\n\n".join(filter(None, [memory, *recent]))
-            if size(history) > budget:
-                # Keep the newest complete turns verbatim whenever they fit.
-                kept = []
-                remaining = budget * 2 // 3
-                for turn in reversed(recent):
-                    if size(turn) + 2 > remaining:
-                        break
-                    kept.insert(0, turn)
-                    remaining -= size(turn) + 2
-                older = recent[:len(recent) - len(kept)]
-                source = "\n\n".join(filter(None, [memory, *older]))
-                memory = condense(topic, source, budget // 3)
-                recent = kept
-                history = "\n\n".join([memory, *recent])
-            reply = chat(system, header + history, config.TURN_TOKENS,
-                         config.DISCUSSION_TEMPERATURE)
-            turn = f"{name}: {reply}"
-            recent.append(turn)
-            transcript.append(turn)
-    return transcript
+def tail(text, budget):
+    return text.encode()[-budget:].decode(errors="ignore") if budget > 0 else ""
+
+
+def choose_focus(run):
+    """Pick this round's question: the reader's if one is waiting, else the most useful gap."""
+    request = run.requests[0] if run.requests else ""
+    covered = "\n".join(f"- {step['question']}" for step in run.plan)
+    header = (f"Topic: {run.topic}\nRound {len(run.plan) + 1} of {run.rounds}\n"
+              f"Covered questions:\n{tail(covered, 2000) or 'none'}\n"
+              + (f"Required question, asked by the reader: {request}\n" if request else "")
+              + "Latest discussion:\n")
+    history = "\n\n".join(filter(None, [run.memory, *run.recent]))
+    room = available(prompts.FOCUS, config.FOCUS_TOKENS) - size(header)
+    answer = chat_json(prompts.FOCUS, header + tail(history, room), config.FOCUS_TOKENS, FOCUS_SCHEMA) or {}
+    clean = {}
+    for key in ("question", "query"):
+        value = answer.get(key)
+        value = " ".join(value.split())[:300] if isinstance(value, str) else ""
+        clean[key] = value or run.topic
+    return request or clean["question"], clean["query"]
+
+
+def compact(run, budget):
+    """Return the discussion so far, folding older turns into notes when it is too long."""
+    history = "\n\n".join(filter(None, [run.memory, *run.recent]))
+    if size(history) <= budget:
+        return history
+    # Keep the newest complete turns verbatim whenever they fit.
+    kept = []
+    remaining = budget * 2 // 3
+    for turn in reversed(run.recent):
+        if size(turn) + 2 > remaining:
+            break
+        kept.insert(0, turn)
+        remaining -= size(turn) + 2
+    older = run.recent[:len(run.recent) - len(kept)]
+    source = "\n\n".join(filter(None, [run.memory, *older]))
+    run.memory = condense(run.topic, source, budget // 3)
+    run.recent = kept
+    return "\n\n".join([run.memory, *run.recent])
+
+
+def discuss(run):
+    """Advance the run to its last round, saving after every step."""
+    while len(run.transcript) < run.rounds * len(AGENTS):
+        index, speaker = divmod(len(run.transcript), len(AGENTS))
+        name, role = AGENTS[speaker]
+        system = role + "\n" + prompts.DISCUSSION
+        room = available(system, config.TURN_TOKENS)
+        if len(run.plan) <= index:
+            question, query = choose_focus(run)
+            print(f"[Round {index + 1}/{run.rounds}] {question}", flush=True)
+            evidence = ""
+            if not run.offline:
+                evidence = sources.gather(run, question, query, room // 3)
+                print(f"  Searched \"{query}\", {len(run.sources)} sources so far", flush=True)
+            run.plan.append({"question": question, "query": query, "evidence": evidence})
+            del run.requests[:1]
+            run.save()
+        step = run.plan[index]
+        header = (f"Topic: {run.topic}\nRound {index + 1} of {run.rounds}\n"
+                  f"This round's question: {step['question']}\n\n"
+                  f"Evidence:\n{step['evidence'] or 'None available. Do not use source markers for this round.'}\n\n"
+                  "Earlier notes and recent discussion:\n")
+        budget = room - size(header)
+        if budget < 2048:
+            raise ResearchError("Too little discussion space. Shorten the topic or increase CONTEXT.")
+        print(f"  {name}", flush=True)
+        reply = chat(system, header + compact(run, budget), config.TURN_TOKENS,
+                     config.DISCUSSION_TEMPERATURE)
+        turn = f"{name}: {reply}"
+        run.recent.append(turn)
+        run.transcript.append(turn)
+        run.save()
