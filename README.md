@@ -1,12 +1,12 @@
 # Research System
 
 Turn a topic and a number of rounds into one Markdown study guide with checked
-citations. One selected model does all the writing. The searches use Wikipedia and
-Crossref, which need no account or key.
+citations. One selected model does all the writing. Search your own PDFs, Wikipedia
+and Crossref together, or skip the web searches.
 
 1. Each round starts by choosing the question that would help most at that point.
 2. The program searches for that question and picks the most relevant passages from
-   Wikipedia articles and journal abstracts.
+   attached PDFs, Wikipedia articles and journal abstracts.
 3. A researcher and a critical analyst each respond, citing those passages.
 4. After the last round the model writes a standalone guide from the discussion.
 5. Every citation in the guide is checked. The model must quote the source text that
@@ -17,9 +17,14 @@ Crossref, which need no account or key.
 
 ## Choose a model provider
 
-Use Python 3.10 or newer. The app requires only the Python standard library.
-Run the examples from the project folder. On Windows you can substitute `py`
-for `python`.
+Use Python 3.10 or newer. Run the examples from the project folder. On Windows
+you can substitute `py` for `python`. Runs without PDFs use the standard library.
+For PDF support and the tests, install `pypdf` and use a Python build with SQLite
+FTS5 enabled.
+
+```powershell
+python -m pip install -r requirements.txt
+```
 
 Set the provider in the PowerShell session where you launch the browser app or CLI.
 It applies to all runs in that process, including saved runs you continue.
@@ -140,6 +145,40 @@ passage behind it, with the supporting quote highlighted. Ask a follow-up questi
 below a guide to add a round on it. One run is active at a time. Use `--port` to change
 the port from 8765. The browser app accepts connections only from the same computer.
 
+## Research PDFs
+
+Under **New research**, choose one or more files under **PDF sources**. Enter a
+topic or question and start the run. Select **Skip web searches** to use PDFs as
+the only retrieved sources. In the terminal, repeat `--pdf` for each document.
+
+```powershell
+python main.py --topic "How does snow become firn?" --rounds 3 --pdf "field notes.pdf" --pdf study.pdf --offline
+```
+
+The app extracts text page by page and builds a local SQLite full-text index.
+The first planning step sees short opening excerpts to help it choose search
+terms. Each round ranks passages by keyword relevance using BM25 and alternates
+PDF and web matches, starting with the best PDF match. This works without an
+embedding model. Try terms from the papers if a question misses relevant text.
+Both discussion roles see the selected passages. The **Sources** tab lists the
+indexed documents and retrieved pages. Checked citations identify the filename
+and PDF page counting from 1, including any cover pages.
+
+The default limits per run are 10 files, 25 MiB combined, 2,000 pages and 16 MiB
+of extracted text. Identical files are indexed once. Use unlocked PDFs with
+selectable text. Run OCR first for image-only scans. Images and diagrams are
+not indexed, and tables or multi-column text may be extracted out of order.
+
+The app keeps extracted text in a `pdf-*.sqlite3` file beside the saved run in
+`output/runs/`. Its name is recorded in the run's `pdf_index` field. Keep both
+files together for follow-ups. You can move or delete the original PDFs after
+ingestion. To remove the stored material, delete the index, the saved run and
+any generated guides. Start a new run to change the attached files.
+
+**Privacy** — The selected model receives prompts with PDF excerpts. Web queries
+can include terms from the documents. For local processing, use a local Ollama
+model and **Skip web searches** or `--offline`.
+
 ## Run in the terminal
 
 ```powershell
@@ -180,8 +219,9 @@ the Claude API. Codex and Claude Code receive the limit as an instruction. Ollam
 and RunPod support the configured temperatures.
 
 Search queries, which are based on your topic and the discussion, go to Wikipedia
-and Crossref. The browser's **Skip source searches** option and the CLI's
-`--offline` flag skip both services and produce a guide without citations.
+and Crossref. The browser's **Skip web searches** option and the CLI's
+`--offline` flag skip both services. PDF retrieval and citation checks still run
+when documents are attached.
 The selected model provider still receives topics and prompts. To keep inference
 on your machine, use a locally installed model with Ollama. If a search service
 cannot be reached, the run prints a warning and continues without it.
@@ -196,9 +236,9 @@ reports an error instead of saving a partial guide.
 
 A numbered citation means that a matching passage exists in the source. The model
 still judges whether that passage supports the statement, and the source itself can be
-wrong. Statements without a number were not verified. Only English Wikipedia and
-journal abstracts are searched, not full papers or the wider web. Check important
-claims independently.
+wrong. Statements without a number were not verified. Web searches cover English
+Wikipedia and journal abstracts. Attach a PDF to search a full paper. Check
+important claims independently.
 
 The figure check is strict. A correct statement that rounds or converts a number is
 left unconfirmed.

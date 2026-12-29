@@ -48,6 +48,8 @@ class Run:
     path: Path = None
     on_save: object = None                          # called after each save; may raise to stop the run
     provider: str = ""
+    pdfs: list = field(default_factory=list)        # indexed documents, in upload order
+    pdf_index: str = ""                            # SQLite file next to the saved run
 
     def save(self):
         if self.path is None:

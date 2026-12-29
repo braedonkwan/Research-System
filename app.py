@@ -1,5 +1,6 @@
 """Local web app for starting, watching and reading research runs."""
 import argparse
+import base64
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -11,6 +12,7 @@ from urllib.parse import unquote
 import webbrowser
 
 import config
+import pdfs
 from model_client import ResearchError, model_status
 from pipeline import clean_topic, execute, extend, positive_rounds
 from run_state import Run, load
@@ -122,6 +124,19 @@ def field(data, name, kind, default):
     return value
 
 
+def uploaded_pdfs(files):
+    for item in files:
+        if not isinstance(item, dict):
+            raise RequestError(400, "Send each PDF with a name and base64 data.")
+        name = field(item, "name", str, "")
+        encoded = field(item, "data", str, "")
+        try:
+            data = base64.b64decode(encoded, validate=True)
+        except ValueError as exc:
+            raise RequestError(400, "Invalid base64 PDF data.") from exc
+        yield name, data
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -170,12 +185,14 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(200, (WEB / name).read_bytes(), kind)
         elif path == "/api/status":
             self.reply(200, model_status())
+        elif path == "/api/pdf-limits":
+            self.reply(200, {"files": config.PDF_MAX_FILES, "bytes": config.PDF_MAX_BYTES})
         elif path == "/api/runs":
             self.reply(200, list_runs(jobs))
         elif path.startswith("/api/runs/"):
             run = find(jobs, path.removeprefix("/api/runs/"))
             data = run.as_dict()
-            del data["path"], data["on_save"], data["memory"], data["recent"]
+            del data["path"], data["on_save"], data["memory"], data["recent"], data["pdf_index"]
             self.reply(200, {**data, **jobs.view(run)})
         else:
             raise RequestError(404, "Not found.")
@@ -184,17 +201,31 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get_content_type() != "application/json":
             raise RequestError(415, "Send JSON.")
         length = int(self.headers.get("Content-Length") or 0)
-        if not 0 <= length <= MAX_REQUEST:
+        limit = MAX_REQUEST
+        if path == "/api/runs":
+            limit += 4 * (config.PDF_MAX_BYTES // 3 + config.PDF_MAX_FILES)
+        if not 0 <= length <= limit:
             raise RequestError(413, "Request too large.")
         data = json.loads(self.rfile.read(length) or b"{}")
         if not isinstance(data, dict):
             raise RequestError(400, "Send a JSON object.")
         jobs = self.server.jobs
         if path == "/api/runs":
+            files = field(data, "pdfs", list, [])
+            data.pop("pdfs", None)
+            if length > MAX_REQUEST and (not files or len(json.dumps(data)) > MAX_REQUEST):
+                raise RequestError(413, "Request too large.")
             topic = clean_topic(field(data, "topic", str, ""))
             rounds = positive_rounds(field(data, "rounds", int, 0))
             offline = field(data, "offline", bool, False)
-            self.reply(201, {"id": jobs.start(lambda: Run(topic, rounds, offline=offline))})
+
+            def prepare():
+                run = Run(topic, rounds, offline=offline)
+                if files:
+                    pdfs.ingest(run, uploaded_pdfs(files))
+                return run
+
+            self.reply(201, {"id": jobs.start(prepare)})
             return
         name, _, action = path.removeprefix("/api/runs/").rpartition("/")
         if action == "stop":

@@ -1,5 +1,6 @@
 """Run one turn per role per round with a shared model and bounded memory."""
 import config
+import pdfs
 import prompts
 import sources
 from model_client import ResearchError, available, chat, chat_json, size
@@ -22,13 +23,19 @@ def choose_focus(run):
     """Pick this round's question: the reader's if one is waiting, else the most useful gap."""
     request = run.requests[0] if run.requests else ""
     covered = "\n".join(f"- {step['question']}" for step in run.plan)
+    first_with_pdfs = run.pdfs and not run.plan
     header = (f"Topic: {run.topic}\nRound {len(run.plan) + 1} of {run.rounds}\n"
               f"Covered questions:\n{tail(covered, 2000) or 'none'}\n"
               + (f"Required question, asked by the reader: {request}\n" if request else "")
-              + "Latest discussion:\n")
+              + ("Opening PDF excerpts:\n" if first_with_pdfs else "Latest discussion:\n"))
     history = "\n\n".join(filter(None, [run.memory, *run.recent]))
-    room = available(prompts.FOCUS, config.FOCUS_TOKENS) - size(header)
-    answer = chat_json(prompts.FOCUS, header + tail(history, room), config.FOCUS_TOKENS, FOCUS_SCHEMA) or {}
+    system = prompts.FOCUS
+    if run.pdfs:
+        system += "\nUse specific terms from the attached PDFs in the search query when relevant."
+    room = available(system, config.FOCUS_TOKENS) - size(header)
+    if first_with_pdfs:
+        history = pdfs.preview(run, min(room, 2400))
+    answer = chat_json(system, header + tail(history, room), config.FOCUS_TOKENS, FOCUS_SCHEMA) or {}
     clean = {}
     for key in ("question", "query"):
         value = answer.get(key)
@@ -63,12 +70,16 @@ def discuss(run):
         index, speaker = divmod(len(run.transcript), len(AGENTS))
         name, role = AGENTS[speaker]
         system = role + "\n" + prompts.DISCUSSION
+        if run.pdfs:
+            system += ("\nPrioritize relevant passages from the attached PDFs. If the reader asks about "
+                       "a document and the passages are insufficient, say what is missing. "
+                       "Only attribute information to a PDF when a retrieved passage supports it.")
         room = available(system, config.TURN_TOKENS)
         if len(run.plan) <= index:
             question, query = choose_focus(run)
             print(f"[Round {index + 1}/{run.rounds}] {question}", flush=True)
             evidence = ""
-            if not run.offline:
+            if run.pdfs or not run.offline:
                 evidence = sources.gather(run, question, query, room // 3)
                 print(f"  Searched \"{query}\", {len(run.sources)} sources so far", flush=True)
             run.plan.append({"question": question, "query": query, "evidence": evidence})

@@ -44,6 +44,10 @@ h1 { font: 600 34px/1.2 var(--serif); margin: 0 0 8px; overflow-wrap: anywhere; 
 form label { display: block; font-weight: 600; margin: 20px 0 6px; }
 input[type=text], input[type=number] { width: 100%; padding: 10px 12px; background: var(--page); border: 1px solid var(--quiet); border-radius: 6px; }
 input[type=number] { width: 110px; }
+.files { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+.files input { flex: 1; min-width: 0; }
+.files input::file-selector-button { font: inherit; color: var(--accent); background: var(--side); padding: 7px 14px; margin-right: 10px; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
+.column, .evidence { overflow-wrap: anywhere; }
 form .check { display: flex; gap: 10px; align-items: baseline; font-weight: 400; }
 form .primary { margin-top: 22px; }
 .ask { margin-top: 44px; padding-top: 22px; border-top: 1px solid var(--line); }

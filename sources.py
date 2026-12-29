@@ -1,7 +1,8 @@
-"""Find passages in Wikipedia articles and journal abstracts for a question."""
+"""Find passages in attached PDFs, Wikipedia articles and journal abstracts."""
 from collections import Counter
 import html
 from http.client import HTTPException
+from itertools import zip_longest
 import json
 import math
 import re
@@ -12,6 +13,7 @@ from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 
 import config
+import pdfs
 from model_client import size
 from summarizer import chunks
 
@@ -131,28 +133,36 @@ def split_passages(text):
     return passages + [current] if current else passages
 
 
-def gather(run, question, query, budget):
-    """Add new evidence for a question to run.sources and return it as prompt text."""
+def web_candidates(run, question, query, known):
+    if run.offline:
+        return []
     results = search(query)
     if not results and query != run.topic:
         results = search(run.topic)
-    known = {source["url"]: source for source in run.sources}
     candidates = []
     for result in results:
         # Parentheses would end a Markdown link early.
         result["url"] = result["url"].replace("(", "%28").replace(")", "%29")
         used = known.get(result["url"], {}).get("passages", [])
         candidates += [(result, passage) for passage in split_passages(result["text"]) if passage not in used]
+    order = rank(f"{query} {question}", [passage for _, passage in candidates])
+    return [candidates[index] for index in order]
+
+
+def gather(run, question, query, budget):
+    """Interleave the two rankings, giving the best local match first use of the budget."""
+    known = {source["url"]: source for source in run.sources}
+    local = pdfs.search(run, question, query)
+    web = web_candidates(run, question, query, known)
     chosen = {}
     remaining = min(budget, config.EVIDENCE_BYTES)
-    for index in rank(f"{query} {question}", [passage for _, passage in candidates]):
-        result, passage = candidates[index]
+    for result, passage in (pair for row in zip_longest(local, web) for pair in row if pair):
         # The label counts once per source, plus separators and marker.
         cost = size(passage) + 2
         if result["url"] not in chosen:
             cost += size(f"[S{len(run.sources) + len(chosen) + 1}] {result['title']} ({result['kind']})") + 8
         picked = chosen.get(result["url"], (result, []))[1]
-        if cost > remaining or len(picked) >= config.PASSAGES_PER_SOURCE:
+        if cost > remaining or passage in picked or len(picked) >= config.PASSAGES_PER_SOURCE:
             continue
         chosen.setdefault(result["url"], (result, picked))[1].append(passage)
         remaining -= cost
@@ -163,6 +173,7 @@ def gather(run, question, query, budget):
             source = {"id": len(run.sources) + 1, "title": result["title"], "url": url,
                       "kind": result["kind"], "passages": []}
             run.sources.append(source)
-        source["passages"] += passages
+        # A follow-up can retrieve the same PDF passage without duplicating it on disk.
+        source["passages"].extend(text for text in passages if text not in source["passages"])
         blocks.append(f"[S{source['id']}] {source['title']} ({source['kind']})\n" + "\n".join(passages))
     return "\n\n".join(blocks)

@@ -196,7 +196,13 @@ def finish(body, sources):
     if order:
         for position, number in enumerate(order, 1):
             title = re.sub(r"([\[\]\\*_`<>])", r"\\\1", known[number]["title"])
-            body += f"{position}. [{title}]({known[number]['url']}). {known[number]['kind']}.\n"
+            url = known[number]["url"]
+            if url.startswith("#pdf-"):
+                # PDF citations jump to a local reference without exposing a filesystem path.
+                reference = f'<a id="{url[1:]}"></a>{title}'
+            else:
+                reference = f"[{title}]({url})"
+            body += f"{position}. {reference}. {known[number]['kind']}.\n"
         body += (f"\n{check['confirmed']} of {check['statements']} statements were matched to a passage in a "
                  "source and carry its number. The rest come from the model's own knowledge or were not confirmed.")
     else:

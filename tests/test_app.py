@@ -1,3 +1,4 @@
+import base64
 import http.client
 import json
 import threading
@@ -66,6 +67,25 @@ class AppTests(unittest.TestCase):
                      {"topic": "Gravity", "rounds": True}, []):
             self.assertEqual(self.request("POST", "/api/runs", data)[0], 400, data)
         self.assertEqual(self.request("GET", "/api/runs"), (200, []))
+
+    def test_pdf_upload_validation_and_index_metadata(self):
+        data = {"topic": "Gravity", "rounds": 1, "offline": True}
+        with patch("app.execute") as execute:
+            for upload in ("server.pdf", {"name": "file.pdf", "data": "bad!"}, {"name": "file.pdf"}):
+                self.assertEqual(self.request("POST", "/api/runs", {**data, "pdfs": [upload]})[0], 400)
+            execute.assert_not_called()
+            self.assertEqual(self.request("GET", "/api/runs"), (200, []))
+            pdf = b"%PDF-1.4" + b" " * app.MAX_REQUEST
+            data["pdfs"] = [{"name": "paper.pdf", "data": base64.b64encode(pdf).decode()}]
+            with patch("pdfs.extract", return_value=["Gravity attracts matter."]) as extract:
+                status, created = self.request("POST", "/api/runs", data)
+            extract.assert_called_once_with("paper.pdf", pdf, config.PDF_MAX_PAGES)
+            self.assertEqual(status, 201)
+            self.wait()
+        run = self.request("GET", "/api/runs/" + created["id"])[1]
+        self.assertEqual(run["pdfs"], [{"name": "paper.pdf", "pages": 1, "passages": 1}])
+        self.assertNotIn("pdf_index", run)
+        self.assertNotIn("Gravity attracts matter.", json.dumps(run))
 
     def test_one_run_at_a_time_and_stop(self):
         started, release = threading.Event(), threading.Event()

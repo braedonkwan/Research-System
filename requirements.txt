@@ -1,1 +1,2 @@
-# Python 3.10+ standard library only. Ollama, Codex CLI and Claude Code run separately.
+# Only PDF ingestion requires this dependency.
+pypdf>=6.14.2,<7

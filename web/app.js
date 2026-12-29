@@ -31,6 +31,7 @@ async function api(path, data) {
 
 const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
 const active = (run) => run.status === "running" || run.status === "stopping";
+const hasSearch = (run) => !run.offline || run.pdfs.length > 0;
 
 // Markdown
 
@@ -160,7 +161,7 @@ function showEvidence(run, citation, button) {
     el("h2", { textContent: source.title }),
     el("div", { className: "quiet", textContent: source.kind }),
     highlighted(citation.passage, citation.quote),
-    link(source.url, "Open source"),
+    source.url.startsWith("#pdf-") ? "" : link(source.url, "Open source"),
   );
   $("evidence").scrollTop = 0;
   $("evidence").hidden = false;
@@ -177,7 +178,8 @@ function guideView(run) {
   const view = el("div");
   if (!run.guide) view.append(el("p", { className: "quiet", textContent: "This is the previous guide. A new one replaces it when this run finishes." }));
   let count = 0;
-  const text = run.body.replace(/\[\[\d+\]\]\([^)\s]+\)/g, (whole) => count < run.citations.length ? `\uE000${count++}\uE001` : whole);
+  const text = run.body.replace(/<a id="pdf-\d+-page-\d+"><\/a>/g, "")
+    .replace(/\[\[\d+\]\]\([^)\s]+\)/g, (whole) => count < run.citations.length ? `\uE000${count++}\uE001` : whole);
   view.append(markdown(text, (index) => {
     const citation = run.citations[index];
     if (!citation) return "";
@@ -194,7 +196,7 @@ function discussionView(run) {
   run.plan.forEach((step, index) => {
     const round = el("section", { className: "round" },
       el("h2", { textContent: step.question }),
-      el("div", { className: "quiet", textContent: `Round ${index + 1}` + (run.offline ? "" : `. Searched "${step.query}"`) }));
+      el("div", { className: "quiet", textContent: `Round ${index + 1}` + (hasSearch(run) ? `. Searched "${step.query}"` : "") }));
     for (const turn of run.transcript.slice(index * 2, index * 2 + 2)) {
       const split = turn.indexOf(": ");
       round.append(el("div", { className: "turn" }, el("h3", { textContent: turn.slice(0, split) }), markdown(turn.slice(split + 2))));
@@ -207,15 +209,23 @@ function discussionView(run) {
 }
 
 function sourcesView(run) {
-  if (!run.sources.length) {
-    return el("p", { className: "quiet", textContent: run.offline
-      ? "This run was offline, so it has no sources." : "No sources found yet." });
+  const view = el("div");
+  if (run.pdfs.length) {
+    view.append(el("h2", { textContent: "Indexed PDFs" }),
+      el("ol", {}, ...run.pdfs.map((pdf) => el("li", { textContent:
+        `${pdf.name} · ${plural(pdf.pages, "page")} · ${plural(pdf.passages, "passage")}` }))),
+      el("h2", { textContent: "Retrieved sources" }));
   }
-  return el("div", {}, ...run.sources.map((source) => el("article", { className: "source" },
-    el("h2", {}, link(source.url, source.title)),
+  if (!run.sources.length) {
+    view.append(el("p", { className: "quiet", textContent: hasSearch(run)
+      ? "No matching passages found yet." : "Web searches were skipped and no PDFs were attached." }));
+  }
+  view.append(...run.sources.map((source) => el("article", { className: "source" },
+    el("h2", {}, source.url.startsWith("#pdf-") ? source.title : link(source.url, source.title)),
     el("div", { className: "quiet", textContent: `S${source.id}. ${source.kind}` }),
     el("details", {}, el("summary", { textContent: plural(source.passages.length, "retrieved passage") }),
       ...source.passages.map((text) => el("p", { className: "passage", textContent: text }))))));
+  return view;
 }
 
 function stage(run) {
@@ -223,14 +233,15 @@ function stage(run) {
   if (run.draft) return "Checking each statement against its source.";
   if (run.transcript.length >= run.rounds * 2) return "Writing the guide.";
   const round = Math.floor(run.transcript.length / 2) + 1;
-  if (run.plan.length < round) return `Round ${round} of ${run.rounds}. Choosing a question${run.offline ? "" : " and finding sources"}.`;
+  if (run.plan.length < round) return `Round ${round} of ${run.rounds}. Choosing a question${hasSearch(run) ? " and finding sources" : ""}.`;
   return `Round ${round} of ${run.rounds}. ${run.transcript.length % 2 ? "The critical analyst" : "The researcher"} is responding.`;
 }
 
 function summary(run) {
   const rounds = Math.floor(run.transcript.length / 2);
   const parts = [active(run) ? `${rounds} of ${plural(run.rounds, "round")} finished` : plural(rounds, "round"), plural(run.sources.length, "source")];
-  if (run.guide && run.check.statements && !run.offline) parts.push(`${run.check.confirmed} of ${run.check.statements} statements confirmed`);
+  if (run.pdfs.length) parts.push(plural(run.pdfs.length, "PDF"));
+  if (run.guide && run.check.statements && hasSearch(run)) parts.push(`${run.check.confirmed} of ${run.check.statements} statements confirmed`);
   return parts.join(", ");
 }
 
@@ -315,11 +326,33 @@ function render() {
   if (tab) document.querySelector(`[data-tab="${tab}"]`)?.focus();
 }
 
+function readPDF(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error(`Could not read ${file.name}.`));
+    reader.onload = () => resolve({ name: file.name, data: reader.result.split(",")[1] });
+    reader.readAsDataURL(file);
+  });
+}
+
 function renderNew() {
   document.title = "Research System";
   $("evidence").hidden = true;
   const topic = el("input", { type: "text", id: "topic", maxLength: 500, required: true, placeholder: "How do glaciers form?" });
   const rounds = el("input", { type: "number", id: "rounds", min: 1, max: 100, value: 4, required: true });
+  const files = el("input", { type: "file", id: "pdfs", accept: ".pdf,application/pdf", multiple: true });
+  const limits = el("span");
+  const allowed = api("pdf-limits").then(({ files, bytes }) => {
+    limits.textContent = `Up to ${files} searchable PDFs, ${bytes / 1024 ** 2} MiB total. `;
+    return { files, bytes };
+  }).catch(() => null);
+  const clear = el("button", { type: "button", textContent: "Clear", hidden: true });
+  const names = el("div", { className: "quiet" });
+  files.onchange = () => {
+    clear.hidden = !files.files.length;
+    names.textContent = files.files.length > 1 ? Array.from(files.files, file => file.name).join(", ") : "";
+  };
+  clear.onclick = () => { files.value = ""; files.onchange(); };
   const offline = el("input", { type: "checkbox", id: "offline" });
   const send = el("button", { className: "primary", textContent: "Start research" });
   const problem = el("p", { className: "bad", role: "alert" });
@@ -327,17 +360,30 @@ function renderNew() {
     el("label", { htmlFor: "topic", textContent: "Topic or question" }), topic,
     el("label", { htmlFor: "rounds", textContent: "Rounds" }), rounds,
     el("div", { className: "quiet", textContent: "Each round explores one question. More rounds go deeper and take longer." }),
-    el("label", { className: "check" }, offline, el("span", { textContent: "Skip source searches. The selected model still receives the research prompts." })),
+    el("label", { htmlFor: "pdfs", textContent: "PDF sources (optional)" }),
+    el("div", { className: "files" }, files, clear), names,
+    el("div", { className: "quiet" }, limits, "Text is indexed locally for this run. The model receives opening excerpts and matching passages. Web queries may include terms from your PDFs."),
+    el("label", { className: "check" }, offline, el("span", { textContent: "Skip web searches. Attached PDFs will still be searched." })),
     send, problem);
   form.onsubmit = async (event) => {
     event.preventDefault();
     send.disabled = true;
+    problem.textContent = "";
     try {
-      const { id } = await api("runs", { topic: topic.value, rounds: Number(rounds.value), offline: offline.checked });
+      const selected = Array.from(files.files);
+      const max = await allowed;
+      if (max && (selected.length > max.files || selected.reduce((sum, file) => sum + file.size, 0) > max.bytes)) {
+        throw new Error(limits.textContent);
+      }
+      if (selected.length) send.textContent = "Indexing PDFs…";
+      const data = { topic: topic.value, rounds: Number(rounds.value), offline: offline.checked };
+      if (selected.length) data.pdfs = await Promise.all(selected.map(readPDF));
+      const { id } = await api("runs", data);
       state.tab = "discussion";
       location.hash = encodeURIComponent(id);
     } catch (error) {
       problem.textContent = error.message;
+      send.textContent = "Start research";
       send.disabled = false;
     }
   };
