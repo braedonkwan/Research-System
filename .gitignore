@@ -1,4 +1,25 @@
+# Python
 __pycache__/
+*.py[cod]
 .venv/
+venv/
+
+# Research guides and saved runs
 output/
-*.pyc
+
+# Credentials and local settings
+.env
+.env.*
+!.env.example
+*.local.*
+*.pem
+*.key
+*.ppk
+id_rsa*
+id_ed25519*
+.credentials.json
+auth.json
+.claude/
+.codex/
+.vscode/
+*.log

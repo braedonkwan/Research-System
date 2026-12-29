@@ -96,3 +96,47 @@ class ModelClientTests(unittest.TestCase):
             process.side_effect = None
             process.return_value = subprocess.CompletedProcess(["codex"], 0, b"Logged in using an API key", b"")
             self.assertIn("sign in with your ChatGPT account", model_status()["problem"])
+
+    def test_claude_code_uses_saved_subscription_and_confines_file_access(self):
+        login = {"loggedIn": True, "authMethod": "claude.ai", "email": "person@example.com"}
+        reply = {"subtype": "success", "is_error": False, "stop_reason": "end_turn", "result": "Answer"}
+        code = 0
+
+        def run(command, **options):
+            for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "RUNPOD_API_KEY"):
+                self.assertNotIn(name, options["env"])
+            if command[1:] == ["auth", "status"]:
+                return subprocess.CompletedProcess(command, 0, json.dumps(login).encode(), b"")
+            self.assertEqual(options["input"], "Research input:\nUnicode é".encode())
+            self.assertIn("--restricted", command)
+            self.assertEqual(command[command.index("--tools") + 1], "")
+            path = Path(command[command.index("--system-prompt-file") + 1])
+            self.assertTrue(path.read_text(encoding="utf-8").startswith("system\n"))
+            return subprocess.CompletedProcess(command, code, json.dumps(reply).encode(), b"")
+
+        keys = {"ANTHROPIC_API_KEY": "test-key", "ANTHROPIC_AUTH_TOKEN": "test-key",
+                "CLAUDE_CODE_USE_BEDROCK": "1", "RUNPOD_API_KEY": "test-key"}
+        with patch.multiple(config, MODEL_PROVIDER="claude-code", MODEL=""), \
+             patch.dict(os.environ, keys), \
+             patch("model_client.shutil.which", return_value="claude"), \
+             patch("model_client.subprocess.run", side_effect=run) as process:
+            status = model_status()
+            self.assertEqual((status["problem"], status["model"]), ("", "default model"))
+            self.assertNotIn("person@example.com", json.dumps(status))
+            self.assertEqual(chat("system", "Unicode é", 128, 0.1), "Answer")
+            self.assertNotIn("--model", process.call_args.args[0])
+
+            reply["structured_output"] = {"question": "Why?", "query": "reason"}
+            self.assertEqual(chat_json("system", "Unicode é", 128, FOCUS_SCHEMA)["query"], "reason")
+            command = process.call_args.args[0]
+            self.assertEqual(json.loads(command[command.index("--json-schema") + 1]), FOCUS_SCHEMA)
+
+            code = 1
+            reply = {"subtype": "error_max_structured_output_retries", "is_error": True}
+            self.assertIsNone(chat_json("system", "Unicode é", 128, FOCUS_SCHEMA))
+            reply = {"subtype": "success", "is_error": True, "result": "Usage limit reached"}
+            with self.assertRaisesRegex(ResearchError, "Usage limit reached"):
+                chat_json("system", "Unicode é", 128, FOCUS_SCHEMA)
+
+            login = {"loggedIn": True, "authMethod": "api_key"}
+            self.assertIn("sign in with your Claude subscription", model_status()["problem"])

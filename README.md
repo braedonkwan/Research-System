@@ -89,6 +89,24 @@ Remove-Item Env:RESEARCH_MODEL -ErrorAction SilentlyContinue
 python app.py
 ```
 
+### Claude subscription through Claude Code
+
+[Install Claude Code](https://code.claude.com/docs/en/setup), make sure `claude`
+is on your PATH, and run `claude auth login` with your Claude account. The VS Code
+extension alone does not add `claude` to your PATH. The app runs the CLI with its
+saved sign-in, never reads the sign-in itself, and draws from your plan's usage
+limits. It ignores `ANTHROPIC_API_KEY` for this provider, so runs are not billed to
+that key. Clear `RESEARCH_MODEL` to use the CLI's default or set it to an alias
+such as `sonnet` or a full model name. Use this with your own account only.
+[Claude Code authentication](https://code.claude.com/docs/en/authentication)
+
+```powershell
+claude auth status
+$env:RESEARCH_PROVIDER = "claude-code"
+Remove-Item Env:RESEARCH_MODEL -ErrorAction SilentlyContinue
+python app.py
+```
+
 ### Claude API and subscription credits
 
 Use a Claude Console API key and a model that supports structured outputs.
@@ -103,6 +121,12 @@ $env:RESEARCH_MODEL = "claude-sonnet-4-6"
 $env:ANTHROPIC_API_KEY = "your-claude-console-api-key"
 python app.py
 ```
+
+### Keep keys out of the repository
+
+The app reads API keys only from environment variables and does not save them. If you
+keep them in a file, use a name that `.gitignore` covers, such as `.env` or
+`keys.local.ps1`. The app does not load these files itself.
 
 ## Run in the browser
 
@@ -152,8 +176,8 @@ questions asked and every passage retrieved. Delete it when you no longer need i
 Edit `config.py` to change generation limits, temperatures, output location,
 context size and how much evidence each round uses. Choose a context your model
 and hardware support. Stage output limits apply directly to Ollama, RunPod and
-Claude. Codex receives the limit as an instruction. Ollama and RunPod support
-the configured temperatures.
+the Claude API. Codex and Claude Code receive the limit as an instruction. Ollama
+and RunPod support the configured temperatures.
 
 Search queries, which are based on your topic and the discussion, go to Wikipedia
 and Crossref. The browser's **Skip source searches** option and the CLI's

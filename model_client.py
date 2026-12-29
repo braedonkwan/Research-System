@@ -14,7 +14,9 @@ from urllib.request import Request, urlopen
 
 import config
 
-PROVIDERS = {"ollama": "Ollama", "runpod": "RunPod", "codex": "Codex", "claude": "Claude API"}
+PROVIDERS = {"ollama": "Ollama", "runpod": "RunPod", "codex": "Codex", "claude": "Claude API",
+             "claude-code": "Claude subscription"}
+CLI_PROVIDERS = {"codex", "claude-code"}
 TRANSIENT_HTTP = {408, 429, 500, 502, 503, 504, 524, 529}
 STATUS_TIMEOUT = 5
 
@@ -37,13 +39,13 @@ def available(system, limit):
 
 
 def model_name():
-    return config.MODEL or ("default model" if config.MODEL_PROVIDER == "codex" else "")
+    return config.MODEL or ("default model" if config.MODEL_PROVIDER in CLI_PROVIDERS else "")
 
 
 def http_settings():
     provider = config.MODEL_PROVIDER
     if provider not in PROVIDERS:
-        raise ResearchError("Set RESEARCH_PROVIDER to ollama, runpod, codex, or claude.")
+        raise ResearchError("Set RESEARCH_PROVIDER to ollama, runpod, codex, claude, or claude-code.")
     if not config.MODEL:
         raise ResearchError(f"Set RESEARCH_MODEL to the model ID for {PROVIDERS[provider]}.")
     if provider == "ollama":
@@ -138,13 +140,19 @@ def http_chat(system, content, limit, temperature, schema):
     raise ResearchError(f"Check {label} at {url} and model {config.MODEL}. {reason}")
 
 
+def cli_env():
+    """Return the environment without credentials that would replace a CLI's saved account."""
+    names = {"CODEX_API_KEY", "OPENAI_API_KEY", "RUNPOD_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"}
+    prefixes = ("ANTHROPIC_", "CLAUDE_CODE_USE_")
+    return {key: value for key, value in os.environ.items()
+            if key.upper() not in names and not key.upper().startswith(prefixes)}
+
+
 def codex_session():
     executable = shutil.which("codex")
     if not executable:
         raise ResearchError("Install the Codex CLI, add it to PATH, and run codex login with ChatGPT.")
-    # Use the saved user account without forwarding API keys from this terminal.
-    env = {key: value for key, value in os.environ.items()
-           if key.upper() not in {"CODEX_API_KEY", "OPENAI_API_KEY", "RUNPOD_API_KEY", "ANTHROPIC_API_KEY"}}
+    env = cli_env()
     try:
         login = subprocess.run([executable, "login", "status"], env=env, capture_output=True,
                                timeout=STATUS_TIMEOUT)
@@ -194,11 +202,76 @@ def codex_chat(system, content, limit, schema):
         return answer
 
 
+def claude_code_session():
+    executable = shutil.which("claude")
+    if not executable:
+        raise ResearchError("Install Claude Code, add claude to PATH, and run claude auth login.")
+    env = cli_env()
+    try:
+        login = subprocess.run([executable, "auth", "status"], env=env, capture_output=True,
+                               timeout=STATUS_TIMEOUT)
+        account = json.loads(login.stdout)
+        subscribed = account["loggedIn"] is True and account["authMethod"] == "claude.ai"
+    except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError) as exc:
+        raise ResearchError("Could not check Claude sign-in. Run claude auth status in your terminal.") from exc
+    if not subscribed:
+        raise ResearchError("Run claude auth login and sign in with your Claude subscription to use this provider.")
+    return executable, env
+
+
+def claude_code_chat(system, content, limit, schema):
+    executable, env = claude_code_session()
+    with tempfile.TemporaryDirectory(prefix="research-claude-") as directory:
+        # A file keeps line breaks intact when claude is a Windows .cmd launcher.
+        system_path = Path(directory) / "system.txt"
+        system_path.write_text(f"{system}\n\nKeep the final answer within {limit} tokens.", encoding="utf-8")
+        # Claude Code attaches files named as @path in a prompt, even with no tools. Restricted mode
+        # confines that to this directory, so retrieved source text cannot pull in local files.
+        command = [executable, "--print", "--output-format", "json", "--restricted", "--safe-mode",
+                   "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence",
+                   "--tools", "", "--system-prompt-file", str(system_path)]
+        if config.MODEL:
+            command.extend(["--model", config.MODEL])
+        if schema:
+            command.extend(["--json-schema", json.dumps(schema)])
+        try:
+            process = subprocess.run(command, input=f"Research input:\n{content}".encode(), cwd=directory,
+                                     env=env, capture_output=True, timeout=config.TIMEOUT)
+        except subprocess.TimeoutExpired as exc:
+            raise ResearchError("Claude Code timed out while generating a response.") from exc
+        except OSError as exc:
+            raise ResearchError(f"Could not start Claude Code. {exc}") from exc
+    try:
+        result = json.loads(process.stdout)
+    except ValueError:
+        result = None
+    if not isinstance(result, dict):
+        detail = process.stderr.decode(errors="replace").strip()[:1024]
+        raise ResearchError(f"Claude Code generation failed. {detail or 'Check your CLI version and sign-in.'}")
+    if schema and result.get("subtype") == "error_max_structured_output_retries":
+        return ""  # chat_json treats this as an unusable reply, so its caller falls back.
+    answer = result.get("result")
+    answer = answer.strip() if isinstance(answer, str) else ""
+    # API failures keep the subtype "success", so check the flag and the exit code.
+    if process.returncode or result.get("is_error"):
+        detail = answer[:1024] or "Check your CLI version, sign-in and usage limits."
+        raise ResearchError(f"Claude Code generation failed. {detail}")
+    if result.get("stop_reason") == "max_tokens":
+        raise LengthError("Claude Code hit its output limit before finishing the response.")
+    if schema and isinstance(result.get("structured_output"), dict):
+        return json.dumps(result["structured_output"])
+    if not answer:
+        raise ResearchError("Claude Code returned an empty response.")
+    return answer
+
+
 def chat(system, content, limit, temperature, schema=None):
     if size(content) > available(system, limit):
         raise ResearchError("Prompt exceeds the configured context. Shorten the topic or increase CONTEXT.")
     if config.MODEL_PROVIDER == "codex":
         return codex_chat(system, content, limit, schema)
+    if config.MODEL_PROVIDER == "claude-code":
+        return claude_code_chat(system, content, limit, schema)
     return http_chat(system, content, limit, temperature, schema)
 
 
@@ -209,6 +282,9 @@ def model_status():
     try:
         if provider == "codex":
             codex_session()
+            return status
+        if provider == "claude-code":
+            claude_code_session()
             return status
         url, headers = http_settings()
         status["url"] = url
