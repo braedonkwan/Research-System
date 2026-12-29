@@ -47,6 +47,7 @@ class Run:
     check: dict = field(default_factory=dict)       # {statements, confirmed}
     path: Path = None
     on_save: object = None                          # called after each save; may raise to stop the run
+    provider: str = ""
 
     def save(self):
         if self.path is None:

@@ -327,7 +327,7 @@ function renderNew() {
     el("label", { htmlFor: "topic", textContent: "Topic or question" }), topic,
     el("label", { htmlFor: "rounds", textContent: "Rounds" }), rounds,
     el("div", { className: "quiet", textContent: "Each round explores one question. More rounds go deeper and take longer." }),
-    el("label", { className: "check" }, offline, el("span", { textContent: "Work offline. Nothing is sent to Wikipedia or Crossref, and the guide has no citations." })),
+    el("label", { className: "check" }, offline, el("span", { textContent: "Skip source searches. The selected model still receives the research prompts." })),
     send, problem);
   form.onsubmit = async (event) => {
     event.preventDefault();
@@ -401,7 +401,7 @@ async function navigate() {
 
 async function showModel() {
   const status = await api("status");
-  $("model").textContent = status.problem || `Using ${status.model}`;
+  $("model").textContent = status.problem || `Using ${status.model} (${status.label})`;
   $("model").className = status.problem ? "bad" : "quiet";
 }
 

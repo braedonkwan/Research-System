@@ -1,7 +1,7 @@
 # Research System
 
 Turn a topic and a number of rounds into one Markdown study guide with checked
-citations. One Ollama model does all the writing. The searches use Wikipedia and
+citations. One selected model does all the writing. The searches use Wikipedia and
 Crossref, which need no account or key.
 
 1. Each round starts by choosing the question that would help most at that point.
@@ -15,21 +15,93 @@ Crossref, which need no account or key.
    missing citation is tried against the best match among the other retrieved
    passages. Citations that still fail are removed and listed under "Claims to check".
 
-## Setup on the inference machine
+## Choose a model provider
 
-Use Python 3.10 or newer and a running Ollama server. The Python code requires
-only the standard library. Run the commands from the project folder. On Windows
-you can substitute `py` for `python`.
+Use Python 3.10 or newer. The app requires only the Python standard library.
+Run the examples from the project folder. On Windows you can substitute `py`
+for `python`.
 
-Check installed models with `ollama list`. If you want the default model and it
-is missing, run `ollama pull qwen2.5:7b` on the inference machine. The program
-never installs or downloads a model. If the server is stopped, start the Ollama
-app or run `ollama serve` in a separate terminal.
+Set the provider in the PowerShell session where you launch the browser app or CLI.
+It applies to all runs in that process, including saved runs you continue.
+Restart the app after changing providers.
 
-To use an existing model instead, set its exact tag in PowerShell before launch.
+### Ollama on your machine
+
+Ollama is the default. Start the Ollama app or run `ollama serve` in another
+terminal. Run `ollama list` to see installed models, or use
+`ollama pull qwen2.5:7b` to install the default model.
 
 ```powershell
-$env:RESEARCH_MODEL = "your-installed-model:tag"
+$env:RESEARCH_PROVIDER = "ollama"
+$env:RESEARCH_MODEL = "qwen2.5:7b"
+$env:RESEARCH_OLLAMA_URL = "http://127.0.0.1:11434"
+python app.py
+```
+
+### Ollama on a RunPod GPU Pod
+
+Start Ollama on the Pod with `OLLAMA_HOST=127.0.0.1:11434 ollama serve`. In
+another Pod terminal, pull the model you want with `ollama pull qwen2.5:7b`.
+Use the host, mapped port, and SSH key from the Pod's **SSH over exposed TCP**
+command. Open a tunnel from your computer and keep it running.
+[RunPod SSH setup](https://docs.runpod.io/pods/configuration/use-ssh)
+
+```powershell
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:11435:127.0.0.1:11434 -p YOUR_SSH_PORT root@YOUR_POD_IP
+```
+
+In a second PowerShell window on your computer, point the app at the tunnel.
+
+```powershell
+$env:RESEARCH_PROVIDER = "ollama"
+$env:RESEARCH_MODEL = "qwen2.5:7b"
+$env:RESEARCH_OLLAMA_URL = "http://127.0.0.1:11435"
+python app.py
+```
+
+### RunPod Serverless with vLLM
+
+Use a deployed vLLM endpoint serving an instruction-tuned model. Enter the
+endpoint ID and the exact model name exposed by that endpoint. RunPod bills
+inference to your RunPod account.
+[RunPod vLLM endpoint setup](https://docs.runpod.io/serverless/vllm/openai-compatibility)
+
+```powershell
+$env:RESEARCH_PROVIDER = "runpod"
+$env:RESEARCH_RUNPOD_ENDPOINT_ID = "your-endpoint-id"
+$env:RESEARCH_MODEL = "your-served-model-id"
+$env:RUNPOD_API_KEY = "your-runpod-api-key"
+python app.py
+```
+
+### ChatGPT subscription through Codex
+
+Install the Codex CLI, make sure `codex` is on your PATH, and run `codex login`
+with your ChatGPT account. The app uses the saved CLI sign-in and draws from
+your plan's Codex usage. Clear `RESEARCH_MODEL` to use the CLI's default or set
+it to a Codex model available on your account.
+[Codex authentication](https://learn.chatgpt.com/docs/auth)
+
+```powershell
+codex login status
+$env:RESEARCH_PROVIDER = "codex"
+Remove-Item Env:RESEARCH_MODEL -ErrorAction SilentlyContinue
+python app.py
+```
+
+### Claude API and subscription credits
+
+Use a Claude Console API key and a model that supports structured outputs.
+If your Claude Max, Ultra, or Team plan offers monthly API credits, claim
+them into a Claude Console organization and use a key from that organization.
+Your Console organization handles any other API usage and billing.
+[Claude plan API credits](https://support.claude.com/en/articles/17154008-monthly-api-credits-for-max-ultra-and-team-plans)
+
+```powershell
+$env:RESEARCH_PROVIDER = "claude"
+$env:RESEARCH_MODEL = "claude-sonnet-4-6"
+$env:ANTHROPIC_API_KEY = "your-claude-console-api-key"
+python app.py
 ```
 
 ## Run in the browser
@@ -42,8 +114,7 @@ This opens a local app where you can start research, follow the discussion live,
 and continue runs, and read finished guides. Click a citation number to see the
 passage behind it, with the supporting quote highlighted. Ask a follow-up question
 below a guide to add a round on it. One run is active at a time. Use `--port` to change
-the port from 8765. The app accepts connections only from the same computer, so to use
-Ollama on another machine set `RESEARCH_OLLAMA_URL` as described below.
+the port from 8765. The browser app accepts connections only from the same computer.
 
 ## Run in the terminal
 
@@ -79,14 +150,17 @@ questions asked and every passage retrieved. Delete it when you no longer need i
 ## Configuration and limits
 
 Edit `config.py` to change generation limits, temperatures, output location,
-context size and how much evidence each round uses. Select a context your model and hardware support. The server
-defaults to `http://127.0.0.1:11434`. Set `RESEARCH_OLLAMA_URL` to change it.
-All topic and discussion text goes to the selected server.
+context size and how much evidence each round uses. Choose a context your model
+and hardware support. Stage output limits apply directly to Ollama, RunPod and
+Claude. Codex receives the limit as an instruction. Ollama and RunPod support
+the configured temperatures.
 
 Search queries, which are based on your topic and the discussion, go to Wikipedia
-and Crossref. Use `--offline` to keep everything on the Ollama server. An offline
-guide has no citations and says so. If a search service cannot be reached, the run
-prints a warning and continues without it.
+and Crossref. The browser's **Skip source searches** option and the CLI's
+`--offline` flag skip both services and produce a guide without citations.
+The selected model provider still receives topics and prompts. To keep inference
+on your machine, use a locally installed model with Ollama. If a search service
+cannot be reached, the run prints a warning and continues without it.
 
 A run uses three model calls per round, one final synthesis call and usually one or
 two checking calls per source. Long discussions require extra calls to compress

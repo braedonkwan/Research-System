@@ -16,8 +16,10 @@ VERDICT_SCHEMA = {
         "properties": {"claim": {"type": "integer"}, "supported": {"type": "boolean"},
                        "quote": {"type": "string"}},
         "required": ["claim", "supported", "quote"],
+        "additionalProperties": False,
     }}},
     "required": ["verdicts"],
+    "additionalProperties": False,
 }
 
 

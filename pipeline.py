@@ -2,6 +2,7 @@
 import config
 from citations import finish
 from discussion import discuss
+from model_client import PROVIDERS, model_name
 from run_state import create_file
 from summarizer import summarize
 
@@ -41,11 +42,16 @@ def extend(run, rounds=None, question=""):
 
 def execute(run):
     """Run every remaining step, saving after each, and return the guide's path."""
-    if run.model and run.model != config.MODEL:
-        print(f"This run began with {run.model} and continues with {config.MODEL}.", flush=True)
-    run.model = config.MODEL
+    provider = config.MODEL_PROVIDER
+    model = model_name()
+    label = f"{model} ({PROVIDERS.get(provider, provider)})"
+    prior_provider = run.provider or "ollama"
+    if run.model and (run.model, prior_provider) != (model, provider):
+        prior = f"{run.model} ({PROVIDERS.get(prior_provider, prior_provider)})"
+        print(f"This run last used {prior} and continues with {label}.", flush=True)
+    run.model, run.provider = model, provider
     run.save()
-    print(f"Researching \"{run.topic}\" with {config.MODEL}. Progress is saved to {run.path}", flush=True)
+    print(f"Researching \"{run.topic}\" with {label}. Progress is saved to {run.path}", flush=True)
     discuss(run)
     if not run.draft:
         print("Writing the guide...", flush=True)

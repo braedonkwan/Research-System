@@ -8,11 +8,10 @@ import sys
 import threading
 import traceback
 from urllib.parse import unquote
-from urllib.request import urlopen
 import webbrowser
 
 import config
-from model_client import ResearchError
+from model_client import ResearchError, model_status
 from pipeline import clean_topic, execute, extend, positive_rounds
 from run_state import Run, load
 
@@ -114,18 +113,6 @@ def list_runs(jobs):
         except (ResearchError, RequestError, OSError) as exc:
             print(f"Skipped {path}: {exc}", file=sys.stderr)
     return sorted(entries, key=lambda entry: entry["updated"], reverse=True)
-
-
-def model_status():
-    status = {"model": config.MODEL, "url": config.OLLAMA_URL, "problem": ""}
-    try:
-        with urlopen(config.OLLAMA_URL + "/api/tags", timeout=5) as response:
-            names = [model["name"] for model in json.load(response)["models"]]
-        if config.MODEL not in names and config.MODEL + ":latest" not in names:
-            status["problem"] = f"{config.MODEL} is not installed on the Ollama server at {config.OLLAMA_URL}."
-    except (OSError, ValueError, KeyError, TypeError):
-        status["problem"] = f"Ollama is not answering at {config.OLLAMA_URL}."
-    return status
 
 
 def field(data, name, kind, default):

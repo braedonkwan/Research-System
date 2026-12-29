@@ -2,8 +2,12 @@
 import os
 from pathlib import Path
 
-MODEL = os.getenv("RESEARCH_MODEL", "qwen2.5:7b")
+MODEL_PROVIDER = os.getenv("RESEARCH_PROVIDER", "ollama").strip().lower()
+MODEL = os.getenv("RESEARCH_MODEL", "").strip()
+if not MODEL and MODEL_PROVIDER == "ollama":
+    MODEL = "qwen2.5:7b"
 OLLAMA_URL = os.getenv("RESEARCH_OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
+RUNPOD_ENDPOINT_ID = os.getenv("RESEARCH_RUNPOD_ENDPOINT_ID", "").strip()
 OUTPUT_DIR = Path(__file__).resolve().parent / "output"
 RUNS_DIR = OUTPUT_DIR / "runs"
 

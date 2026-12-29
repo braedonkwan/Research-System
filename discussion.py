@@ -10,6 +10,7 @@ FOCUS_SCHEMA = {
     "type": "object",
     "properties": {"question": {"type": "string"}, "query": {"type": "string"}},
     "required": ["question", "query"],
+    "additionalProperties": False,
 }
 
 
