@@ -1,7 +1,10 @@
 import base64
 import http.client
 import json
+import os
+import socket
 import threading
+import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 import io
@@ -133,6 +136,133 @@ class AppTests(unittest.TestCase):
             self.assertEqual(self.request("POST", path + "/continue", {"question": "Why?"})[0], 200)
             self.wait()
         self.assertEqual(again.call_args.args[0].requests, ["Why?"])
+
+    def test_report_shows_the_activity_and_stops_without_a_save(self):
+        reported, release = threading.Event(), threading.Event()
+
+        def execute(run):
+            run.report("  Researcher")
+            reported.set()
+            release.wait(10)
+            run.report("Critical Analyst")
+            self.fail("The run continued after it was stopped")
+
+        with patch("app.execute", side_effect=execute):
+            path = "/api/runs/" + self.request("POST", "/api/runs", {"topic": "Gravity", "rounds": 1})[1]["id"]
+            self.assertTrue(reported.wait(10))
+            self.assertEqual(self.request("GET", path)[1]["activity"], "Researcher")
+            self.request("POST", path + "/stop", {})
+            release.set()
+            self.wait()
+        run = self.request("GET", path)[1]
+        self.assertEqual((run["status"], run["activity"], run["error"]), ("paused", "", ""))
+        self.assertNotIn("saved", run)
+
+    def test_indexing_does_not_block_other_requests(self):
+        indexing, release = threading.Event(), threading.Event()
+        other = Run("Light", 1)
+        other.save()
+
+        def extract(*args):
+            indexing.set()
+            release.wait(10)
+            return ["Gravity attracts matter."]
+
+        data = {"topic": "Gravity", "rounds": 1, "pdfs": [{"name": "a.pdf", "data": "JVBERi0="}]}
+        replies = []
+        with patch("app.execute"), patch("pdfs.extract", side_effect=extract):
+            first = threading.Thread(target=lambda: replies.append(self.request("POST", "/api/runs", data)))
+            first.start()
+            self.assertTrue(indexing.wait(10))
+            self.assertEqual(self.request("POST", "/api/runs", {"topic": "Light", "rounds": 1})[0], 409)
+            path = "/api/runs/" + other.path.stem
+            self.assertEqual(self.request("POST", path + "/stop", {})[0], 409)
+            self.assertEqual(self.request("POST", path + "/delete", {})[0], 200)
+            release.set()
+            first.join(10)
+            self.assertEqual(replies[0][0], 201)
+            self.wait()
+            # A failed start frees the slot and leaves no index that no run mentions.
+            with patch("run_state.os.fsync", side_effect=OSError("disk full")):
+                self.assertEqual(self.request("POST", "/api/runs", data), (500, {"error": "disk full"}))
+            self.assertEqual(len(list(config.RUNS_DIR.iterdir())), 2)
+            self.assertEqual(self.request("POST", "/api/runs", {"topic": "Light", "rounds": 1})[0], 201)
+            self.wait()
+
+    def test_delete(self):
+        started, release = threading.Event(), threading.Event()
+
+        def execute(run):
+            started.set()
+            release.wait(10)
+
+        with patch("app.execute", side_effect=execute), patch("pdfs.extract", return_value=["Gravity attracts."]):
+            name = self.request("POST", "/api/runs", {"topic": "Gravity", "rounds": 1, "pdfs": [
+                {"name": "a.pdf", "data": "JVBERi0="}]})[1]["id"]
+            path = f"/api/runs/{name}/delete"
+            self.assertTrue(started.wait(10))
+            self.assertEqual(self.request("POST", path, {})[0], 409)
+            release.set()
+            self.wait()
+        self.assertEqual(self.request("POST", path, {}, {"Origin": "https://evil.example"})[0], 403)
+        self.assertEqual(self.request("POST", path, [])[0], 400)
+        self.assertEqual(self.request("POST", "/api/runs/..%2f..%2fconfig/delete", {})[0], 404)
+        self.assertEqual(len(list(config.RUNS_DIR.iterdir())), 2)
+        self.assertEqual(self.request("POST", path, {}), (200, {"id": name}))
+        self.assertEqual(list(config.RUNS_DIR.iterdir()), [])
+        self.assertEqual(self.request("POST", path, {})[0], 404)
+
+    def test_unexpected_errors_and_bad_requests_get_a_reply(self):
+        with patch("app.model_status", side_effect=KeyError("name")):
+            status, reply = self.request("GET", "/api/status")
+        self.assertEqual(status, 500)
+        self.assertIn("KeyError", reply["error"])
+        for length in ("-1", "ten", "1_0"):
+            self.assertEqual(self.request("POST", "/api/runs", None, {"Content-Length": length})[0], 400, length)
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        self.addCleanup(connection.close)
+        connection.request("POST", "/api/runs", "[" * 60000, {"Content-Type": "application/json"})
+        self.assertEqual(connection.getresponse().status, 400)
+        self.assertEqual(self.request("POST", "/elsewhere/stop", {})[0], 404)
+
+    def test_refused_upload_is_read_so_that_the_reply_arrives(self):
+        big = {"question": "x" * 30_000_000}
+        self.assertEqual(self.request("POST", "/api/runs/any/continue", big)[0], 413)
+        self.assertEqual(self.request("POST", "/api/runs", big, {"Origin": "https://evil.example"})[0], 403)
+
+    def test_disconnected_browser_is_ignored(self):
+        Run("Gravity", 1, transcript=["x" * 20_000_000]).save()
+        name = next(config.RUNS_DIR.glob("*.json")).stem
+        with patch.object(self.server, "handle_error") as problem:
+            with socket.create_connection(("127.0.0.1", self.port)) as client:
+                client.sendall(f"GET /api/runs/{name} HTTP/1.0\r\nHost: 127.0.0.1:{self.port}\r\n\r\n".encode())
+                client.recv(10)
+            time.sleep(0.3)
+            self.assertEqual(self.request("GET", "/api/runs")[0], 200)
+        problem.assert_not_called()
+
+    def test_listing_reads_only_changed_runs(self):
+        runs = [Run(topic, 1, transcript=["a"]) for topic in ("Gravity", "Light")]
+        for age, run in enumerate(runs):
+            run.save()
+            os.utime(run.path, (1000 - age, 1000 - age))
+        (config.RUNS_DIR / "broken.json").write_text('{"topic": "Ice", "rounds": "3"}', encoding="utf-8")
+        with patch("app.load", wraps=app.load) as load:
+            first = self.request("GET", "/api/runs")[1]
+            self.assertEqual([(run["topic"], run["turns"], run["status"]) for run in first],
+                             [("Gravity", 1, "paused"), ("Light", 1, "paused")])
+            self.assertEqual(self.request("GET", "/api/runs")[1], first)
+            self.assertEqual(load.call_count, 3)
+            runs[1].guide = "guide.md"
+            runs[1].save()
+            latest = self.request("GET", "/api/runs")[1][0]
+            self.assertEqual((latest["topic"], latest["status"]), ("Light", "done"))
+            self.assertEqual(load.call_count, 4)
+
+    def test_port_out_of_range(self):
+        with self.assertRaises(SystemExit) as stopped:
+            app.main(["--port", "99999", "--no-browser"])
+        self.assertIn("Cannot use port 99999", stopped.exception.code)
 
 
 if __name__ == "__main__":

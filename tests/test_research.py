@@ -243,7 +243,7 @@ class ResearchTests(unittest.TestCase):
     def test_quotes_must_come_from_the_source(self):
         passages = GLACIER["passages"]
         self.assertEqual(citations.find_quote("snow accumulates and refreezes turning into granular snow", passages),
-                         passages[0])
+                         (passages[0][:58], passages[0]))
         self.assertIsNone(citations.find_quote("Snow melts into a warm tropical ocean current", passages))
         self.assertIsNone(citations.find_quote("snow", passages))
 

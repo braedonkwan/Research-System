@@ -8,13 +8,17 @@
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
+<button id="skip" type="button">Skip to content</button>
 <aside class="library">
   <button id="new" type="button">New research</button>
+  <input id="filter" type="search" placeholder="Filter by topic" aria-label="Filter research by topic" autocomplete="off" hidden>
+  <p id="library-note" class="quiet" role="status"></p>
   <nav id="runs" aria-label="Research library"></nav>
   <p id="model" class="quiet"></p>
 </aside>
-<main id="main"></main>
-<aside id="evidence" class="evidence" aria-label="Evidence" aria-live="polite" hidden></aside>
+<main id="main" tabindex="-1"></main>
+<aside id="evidence" class="evidence" aria-label="Evidence" tabindex="-1" hidden></aside>
+<div id="announcer" role="status"></div>
 <script src="/app.js"></script>
 </body>
 </html>

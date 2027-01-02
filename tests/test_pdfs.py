@@ -1,6 +1,7 @@
+from contextlib import closing, redirect_stderr, redirect_stdout
 import io
-from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+import sqlite3
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -138,3 +139,49 @@ class PDFTests(unittest.TestCase):
         with self.assertRaisesRegex(ResearchError, "Cannot search PDF index"):
             pdfs.search(run, "ice", "ice")
         self.assertEqual(list(config.RUNS_DIR.iterdir()), [])
+
+    def test_extracted_text_is_repaired(self):
+        for raw, expected in [
+            ("A glac-\nier and a well-\nknown, well-known x-\nray of COVID-\n19", "A glacier and a well-known, well-known x-ray of COVID-19"),
+            ("short-\nand long-term state-of-the-\nart", "short- and long-term state-of-the-art"),
+            ("so\u00adlar gla\u00ad\ncier \ufb01rn", "solar glacier firn"),
+            ("a\x00b \ud835 \ud835\udc00", "ab \U0001d400"),
+            ("\u51b0\u5ddd\u7531\n\u96ea\u5f62\u6210\u3002", "\u51b0\u5ddd\u7531\u96ea\u5f62\u6210\u3002"),
+        ]:
+            self.assertEqual(pdfs.clean(raw), expected)
+
+    def test_search_covers_unspaced_scripts_and_variant_spellings(self):
+        run = Run("Ice", 1, offline=True)
+        pages = ["\u51b0\u5ddd\u662f\u7531\u96ea\u5f62\u6210\u7684\u3002", "\uc0b0\uc5c5\ud601\uba85\uc740 \uc601\uad6d\uc5d0\uc11c",
+                 "\u0e18\u0e32\u0e23\u0e19\u0e49\u0e33\u0e41\u0e02\u0e47\u0e07\u0e44\u0e2b\u0e25", "Oceans absorb CO\u2082.", "Schr\u00f6dinger wrote it."]
+        with patch("pdfs.extract", return_value=pages):
+            pdfs.ingest(run, [("notes.pdf", b"")])
+        for page, query in enumerate(["\u51b0\u5ddd", "\uc0b0\uc5c5\ud601\uba85", "\u0e19\u0e49\u0e33\u0e41\u0e02\u0e47\u0e07", "CO2", "Schrodinger"], 1):
+            with self.subTest(query):
+                matches = pdfs.search(run, query, query)
+                self.assertEqual([source["url"] for source, _ in matches], [f"#pdf-1-page-{page}"])
+                self.assertEqual(matches[0][1], pages[page - 1])
+
+    def test_index_from_an_earlier_version_still_works(self):
+        run = Run("Ice", 1, offline=True, pdfs=[{"name": "old.pdf", "pages": 1, "passages": 2}],
+                  pdf_index=f"pdf-{'a' * 32}.sqlite3")
+        config.RUNS_DIR.mkdir(parents=True)
+        with closing(sqlite3.connect(config.RUNS_DIR / run.pdf_index)) as db:
+            db.execute("CREATE VIRTUAL TABLE passages USING fts5("
+                       "document UNINDEXED, page UNINDEXED, text, tokenize='porter unicode61')")
+            db.executemany("INSERT INTO passages VALUES (1, 1, ?)",
+                           [("Glaciers flow.",), ("\uc0b0\uc5c5\ud601\uba85 \uc2dc\ub300",)])
+            db.commit()
+        for query, expected in (("glacier", "Glaciers flow."), ("\uc0b0\uc5c5\ud601\uba85", "\uc0b0\uc5c5\ud601\uba85 \uc2dc\ub300")):
+            self.assertEqual([text for _, text in pdfs.search(run, query, query)], [expected])
+        self.assertIn("PDF 1: Glaciers flow.", pdfs.preview(run, 500))
+
+    def test_later_rounds_prefer_unseen_pdf_passages(self):
+        run = Run("Glaciers", 2, offline=True)
+        pages = [f"Glaciers flow. {'Filler ' * count}" for count in range(1, 5)]
+        pdfs.ingest(run, [("notes.pdf", document(*pages))])
+        first = sources.gather(run, "glaciers", "glaciers", 160)
+        second = sources.gather(run, "glaciers", "glaciers", 160)
+        self.assertEqual([page for page in range(1, 5) if f"page {page})" in first], [1, 2])
+        # The best match stays, and a new page replaces the other repeat.
+        self.assertEqual([page for page in range(1, 5) if f"page {page})" in second], [1, 3])

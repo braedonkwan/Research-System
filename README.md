@@ -11,7 +11,8 @@ and Crossref together, or skip the web searches.
 4. After the last round the model writes a standalone guide from the discussion.
 5. Every citation in the guide is checked. The model must quote the source text that
    supports the statement, and the program confirms that the quote is really there.
-   Any figures in the statement must appear there too. A statement with a wrong or
+   The quote may not drop a "not" or change a figure, and any figures in the statement
+   must appear in the source too. A statement with a wrong or
    missing citation is tried against the best match among the other retrieved
    passages. Citations that still fail are removed and listed under "Claims to check".
 
@@ -42,6 +43,8 @@ $env:RESEARCH_MODEL = "qwen2.5:7b"
 $env:RESEARCH_OLLAMA_URL = "http://127.0.0.1:11434"
 python app.py
 ```
+
+`RESEARCH_OLLAMA_URL` also accepts an address without `http://`, such as `127.0.0.1:11434`.
 
 ### Ollama on a RunPod GPU Pod
 
@@ -122,7 +125,7 @@ Your Console organization handles any other API usage and billing.
 
 ```powershell
 $env:RESEARCH_PROVIDER = "claude"
-$env:RESEARCH_MODEL = "claude-sonnet-4-6"
+$env:RESEARCH_MODEL = "claude-sonnet-5-6"
 $env:ANTHROPIC_API_KEY = "your-claude-console-api-key"
 python app.py
 ```
@@ -142,8 +145,14 @@ python app.py
 This opens a local app where you can start research, follow the discussion live, stop
 and continue runs, and read finished guides. Click a citation number to see the
 passage behind it, with the supporting quote highlighted. Ask a follow-up question
-below a guide to add a round on it. One run is active at a time. Use `--port` to change
-the port from 8765. The browser app accepts connections only from the same computer.
+below a guide to add a round on it. One run is active at a time. **Stop** takes effect
+before the next model call, and **Continue** picks up from the last saved step. Use
+`--port` to change the port from 8765. The browser app accepts connections only from the
+same computer.
+
+**Copy Markdown** and **Download Markdown** export a guide. **Delete** removes a run's saved
+discussion, sources and PDF index, and keeps the finished guides in `output/`. A filter
+box appears above the library once it holds eight runs.
 
 ## Research PDFs
 
@@ -158,8 +167,9 @@ python main.py --topic "How does snow become firn?" --rounds 3 --pdf "field note
 The app extracts text page by page and builds a local SQLite full-text index.
 The first planning step sees short opening excerpts to help it choose search
 terms. Each round ranks passages by keyword relevance using BM25 and alternates
-PDF and web matches, starting with the best PDF match. This works without an
-embedding model. Try terms from the papers if a question misses relevant text.
+PDF and web matches, starting with the best PDF match. Later rounds prefer passages
+not used before. This works without an embedding model, and also covers Chinese,
+Japanese, Korean and Thai text. PDFs indexed by an earlier version need a new run for that. Try terms from the papers if a question misses relevant text.
 Both discussion roles see the selected passages. The **Sources** tab lists the
 indexed documents and retrieved pages. Checked citations identify the filename
 and PDF page counting from 1, including any cover pages.
@@ -172,8 +182,8 @@ not indexed, and tables or multi-column text may be extracted out of order.
 The app keeps extracted text in a `pdf-*.sqlite3` file beside the saved run in
 `output/runs/`. Its name is recorded in the run's `pdf_index` field. Keep both
 files together for follow-ups. You can move or delete the original PDFs after
-ingestion. To remove the stored material, delete the index, the saved run and
-any generated guides. Start a new run to change the attached files.
+ingestion. To remove the stored material, use **Delete** in the browser, then delete any
+generated guides in `output/`. Start a new run to change the attached files.
 
 **Privacy** — The selected model receives prompts with PDF excerpts. Web queries
 can include terms from the documents. For local processing, use a local Ollama
@@ -195,15 +205,17 @@ Press Ctrl+C to cancel.
 Progress is saved after every turn, so a cancelled or failed run can continue.
 
 ```powershell
+python main.py --list
 python main.py --resume
 python main.py --resume output/runs/black-holes_2026-12-21_143000.json --rounds 15
 python main.py --resume output/runs/black-holes_2026-12-21_143000.json --ask "Can they evaporate?"
 ```
 
-The first command continues the latest unfinished run. The second names a run and
-raises its round count, which also extends a finished run and writes a new guide. The
-third adds a round on your own question. The terminal and the browser app share the
-same saved runs. Do not continue one run in both at the same time.
+The first command lists the saved runs. The second continues the latest unfinished one.
+The third names a run and raises its round count, which also extends a finished run and
+writes a new guide. The fourth adds a round on your own question. The terminal and the
+browser app share the same saved runs. Do not continue one run in both at the same time.
+If that happens, one of them stops with an error instead of overwriting the other.
 
 The program creates `output/` beside the script and prints the completed file's
 path, for example `output/black-holes_2026-12-21_143000.md`. Existing guides are
@@ -212,11 +224,16 @@ questions asked and every passage retrieved. Delete it when you no longer need i
 
 ## Configuration and limits
 
-Edit `config.py` to change generation limits, temperatures, output location,
-context size and how much evidence each round uses. Choose a context your model
-and hardware support. Stage output limits apply directly to Ollama, RunPod and
-the Claude API. Codex and Claude Code receive the limit as an instruction. Ollama
-and RunPod support the configured temperatures.
+Edit `config.py` to change generation limits, temperatures, output location and how
+much evidence each round uses. Set `RESEARCH_CONTEXT` to change the context size from
+16384. Use a whole number of at least 8192 that your model and hardware support.
+
+Stage output limits apply directly to Ollama and RunPod. Claude API requests allow up
+to 8,192 extra tokens (`THINKING_TOKENS`), because current Claude models think before
+answering and that thinking is billed as output. The Claude API, Codex and Claude Code
+also receive the stage limit as an instruction. Ollama and RunPod support the configured
+temperatures. Thinking is turned off for Ollama models that allow it. On RunPod, choose a
+model that does not reason before answering, or raise the stage limits.
 
 Search queries, which are based on your topic and the discussion, go to Wikipedia
 and Crossref. The browser's **Skip web searches** option and the CLI's
@@ -224,7 +241,7 @@ and Crossref. The browser's **Skip web searches** option and the CLI's
 when documents are attached.
 The selected model provider still receives topics and prompts. To keep inference
 on your machine, use a locally installed model with Ollama. If a search service
-cannot be reached, the run prints a warning and continues without it.
+cannot be reached after a few retries, the run prints a warning and continues without it.
 
 A run uses three model calls per round, one final synthesis call and usually one or
 two checking calls per source. Long discussions require extra calls to compress
@@ -241,16 +258,19 @@ Wikipedia and journal abstracts. Attach a PDF to search a full paper. Check
 important claims independently.
 
 The figure check is strict. A correct statement that rounds or converts a number is
-left unconfirmed.
+left unconfirmed. The program catches a wrong power, such as m² for m³, but no other unit
+errors, so those rest on the model's judgement. Bracketed reference numbers and source lists that the model writes
+itself are removed from the guide.
 
 ## Offline tests
 
 ```powershell
 python -m unittest discover -s tests
+node --test tests/web.test.js
 ```
 
 Tests use mock responses and temporary output files. They require no model, GPU or
-network.
+network. The second command covers the browser page and needs Node.js, but no packages.
 
 ## References
 

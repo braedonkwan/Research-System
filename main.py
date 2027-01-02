@@ -1,12 +1,14 @@
 """Terminal entry point for the research system."""
 import argparse
+from datetime import datetime
 from pathlib import Path
 import sys
 
+import config
 import pdfs
 from model_client import ResearchError
 from pipeline import clean_topic, execute, extend, positive_rounds
-from run_state import Run, latest_unfinished, load
+from run_state import Run, latest_unfinished, load, saved_runs
 
 
 def read_value(value, label, validate):
@@ -44,8 +46,24 @@ def start_run(args, parser):
     return run
 
 
+def list_runs():
+    runs = saved_runs()
+    if not runs:
+        print(f"No saved runs in {config.RUNS_DIR}.")
+    for path, file in runs:
+        print(f"{datetime.fromtimestamp(file.st_mtime):%Y-%m-%d %H:%M}  ", end="")
+        try:
+            run = load(path)
+            print(f"{'finished  ' if run.guide else 'unfinished'}  "
+                  f"{len(run.transcript) // 2}/{run.rounds} rounds  {run.topic}")
+        except ResearchError:
+            print("unreadable")
+        print(f"  {path}")
+
+
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Create a cited Markdown study guide using two local AI agents.")
+    parser = argparse.ArgumentParser(
+        description="Create a cited Markdown study guide from a discussion between two AI agents.")
     parser.add_argument("--topic", help="Topic or concept to research")
     parser.add_argument("--rounds", help="Positive number of two-agent rounds")
     parser.add_argument("--pdf", type=Path, action="append", metavar="FILE",
@@ -55,7 +73,14 @@ def main(argv=None):
     parser.add_argument("--resume", nargs="?", const="", metavar="RUN",
                         help="Continue a saved run file, or the latest unfinished run")
     parser.add_argument("--ask", metavar="QUESTION", help="With --resume, research this question next")
-    execute(start_run(parser.parse_args(argv), parser))
+    parser.add_argument("--list", action="store_true", help="List the saved runs, latest first, and exit")
+    args = parser.parse_args(argv)
+    if args.list:
+        if any(value not in (None, False) for name, value in vars(args).items() if name != "list"):
+            parser.error("Use --list on its own.")
+        list_runs()
+    else:
+        execute(start_run(args, parser))
 
 
 if __name__ == "__main__":

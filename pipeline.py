@@ -54,10 +54,9 @@ def execute(run):
     print(f"Researching \"{run.topic}\" with {label}. Progress is saved to {run.path}", flush=True)
     discuss(run)
     if not run.draft:
-        print("Writing the guide...", flush=True)
-        run.draft = summarize(run.topic, run.transcript)
+        run.draft = summarize(run.topic, run.transcript, run.report)
         run.save()
-    body, citations, check = finish(run.draft, run.sources)
+    body, citations, check = finish(run.draft, run.sources, run.report)
     path = create_file(config.OUTPUT_DIR, run.topic, ".md", f"# {run.topic}\n\n{body}\n")
     run.body, run.citations, run.check, run.guide = body, citations, check, str(path)
     run.save()

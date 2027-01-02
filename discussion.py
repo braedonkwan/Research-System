@@ -59,7 +59,7 @@ def compact(run, budget):
         remaining -= size(turn) + 2
     older = run.recent[:len(run.recent) - len(kept)]
     source = "\n\n".join(filter(None, [run.memory, *older]))
-    run.memory = condense(run.topic, source, budget // 3)
+    run.memory = condense(run.topic, source, budget // 3, run.report)
     run.recent = kept
     return "\n\n".join([run.memory, *run.recent])
 
@@ -76,12 +76,13 @@ def discuss(run):
                        "Only attribute information to a PDF when a retrieved passage supports it.")
         room = available(system, config.TURN_TOKENS)
         if len(run.plan) <= index:
+            run.report("Choosing a question")
             question, query = choose_focus(run)
             print(f"[Round {index + 1}/{run.rounds}] {question}", flush=True)
             evidence = ""
             if run.pdfs or not run.offline:
+                run.report(f"Searching for \"{query}\"")
                 evidence = sources.gather(run, question, query, room // 3)
-                print(f"  Searched \"{query}\", {len(run.sources)} sources so far", flush=True)
             run.plan.append({"question": question, "query": query, "evidence": evidence})
             del run.requests[:1]
             run.save()
@@ -92,9 +93,10 @@ def discuss(run):
                   "Earlier notes and recent discussion:\n")
         budget = room - size(header)
         if budget < 2048:
-            raise ResearchError("Too little discussion space. Shorten the topic or increase CONTEXT.")
-        print(f"  {name}", flush=True)
-        reply = chat(system, header + compact(run, budget), config.TURN_TOKENS,
+            raise ResearchError("Too little discussion space. Shorten the topic or raise RESEARCH_CONTEXT.")
+        history = compact(run, budget)
+        run.report(f"{name} is responding")
+        reply = chat(system, header + history, config.TURN_TOKENS,
                      config.DISCUSSION_TEMPERATURE)
         turn = f"{name}: {reply}"
         run.recent.append(turn)
